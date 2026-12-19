@@ -4,6 +4,8 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 
 import authRoutes from './routes/auth.js';
+import sourceRoutes from './routes/sources.js';
+import destinationRoutes from './routes/destinations.js';
 import errorMiddleware from './middleware/error.js';
 
 const app = express();
@@ -25,6 +27,8 @@ const authLimiter = rateLimit({
 
 app.use('/api/auth', authLimiter);
 app.use('/api/auth', authRoutes);
+app.use('/api/sources', sourceRoutes);
+app.use('/api/destinations', destinationRoutes);
 
 app.use(errorMiddleware);
 
