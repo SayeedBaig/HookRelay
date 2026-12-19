@@ -8,6 +8,7 @@ import sourceRoutes from './routes/sources.js';
 import destinationRoutes from './routes/destinations.js';
 import eventRoutes from './routes/events.js';
 import deliveryRoutes from './routes/deliveries.js';
+import statsRoutes from './routes/stats.js';
 import webhookRoutes from './routes/webhooks.js';
 import errorMiddleware from './middleware/error.js';
 
@@ -39,6 +40,7 @@ app.use('/api/sources', sourceRoutes);
 app.use('/api/destinations', destinationRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/deliveries', deliveryRoutes);
+app.use('/api/stats', statsRoutes);
 
 app.use(errorMiddleware);
 

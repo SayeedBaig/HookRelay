@@ -21,6 +21,7 @@ export const formatDeliverySummary = (delivery) => ({
   lastReplayedAt: delivery.lastReplayedAt,
   nextAttemptAt: delivery.nextAttemptAt,
   lastHttpStatus: delivery.lastHttpStatus,
+  lastResponseSnippet: delivery.lastResponseSnippet,
   lastError: delivery.lastError,
   lastAttemptAt: delivery.lastAttemptAt,
   succeededAt: delivery.succeededAt,
