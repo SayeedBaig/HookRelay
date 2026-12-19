@@ -275,7 +275,7 @@ describe('Incoming Webhook Ingestion API', () => {
     expect(res.body.event.eventType).toBe('invoice.paid');
   });
 
-  it('persists event with status received when active destinations exist without creating deliveries yet', async () => {
+  it('persists event and creates deliveries when active destinations exist', async () => {
     const { token, source, incomingSecret } = await createSourceViaApi('active@example.com');
     await request(app)
       .post('/api/destinations')
@@ -305,19 +305,30 @@ describe('Incoming Webhook Ingestion API', () => {
         isActive: false,
       });
 
-    const rawBody = '{"id":"evt_99"}';
-    const res = await request(app)
-      .post(source.ingestPath)
-      .set('Content-Type', 'application/json')
-      .set('X-HookRelay-Event', 'payment.captured')
-      .set('X-HookRelay-Signature', signPayload(rawBody, incomingSecret))
-      .send(rawBody);
+    app.locals.deliveryRequestFn = async () => ({
+      ok: true,
+      httpStatus: 200,
+      responseBodySnippet: 'ok',
+      errorMessage: null,
+    });
 
-    expect(res.status).toBe(202);
-    expect(res.body.event.status).toBe('received');
-    expect(res.body.event.destinationCount).toBe(2);
-    expect(res.body.event.eventType).toBe('payment.captured');
-    // Outgoing delivery/retries are deferred to the next milestone
-    expect(await Delivery.countDocuments({})).toBe(0);
+    try {
+      const rawBody = '{"id":"evt_99"}';
+      const res = await request(app)
+        .post(source.ingestPath)
+        .set('Content-Type', 'application/json')
+        .set('X-HookRelay-Event', 'payment.captured')
+        .set('X-HookRelay-Signature', signPayload(rawBody, incomingSecret))
+        .send(rawBody);
+
+      expect(res.status).toBe(202);
+      expect(res.body.event.status).toBe('delivered');
+      expect(res.body.event.destinationCount).toBe(2);
+      expect(res.body.event.deliveryCount).toBe(2);
+      expect(res.body.event.eventType).toBe('payment.captured');
+      expect(await Delivery.countDocuments({})).toBe(2);
+    } finally {
+      delete app.locals.deliveryRequestFn;
+    }
   });
 });

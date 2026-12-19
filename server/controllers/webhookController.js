@@ -3,6 +3,7 @@ import Destination from '../models/Destination.js';
 import Event from '../models/Event.js';
 import { verifySignature } from '../utils/hmac.js';
 import { sanitizeHeaders } from '../utils/headers.js';
+import { deliverEventToDestinations } from '../services/deliveryService.js';
 
 const SIGNATURE_HEADER = 'x-hookrelay-signature';
 const EVENT_HEADER = 'x-hookrelay-event';
@@ -73,13 +74,14 @@ export const ingestWebhook = async (req, res, next) => {
         .json({ error: 'Payload must be a valid JSON object or array' });
     }
 
-    const activeDestinationCount = await Destination.countDocuments({
+    const activeDestinations = await Destination.find({
       sourceId: source._id,
       userId: source.userId,
       isActive: true,
-    });
+    }).select('+outgoingSecret');
 
-    const status = activeDestinationCount === 0 ? 'no_destinations' : 'received';
+    const initialStatus =
+      activeDestinations.length === 0 ? 'no_destinations' : 'received';
     const eventType = resolveEventType(req, payload);
     const sanitizedHeaders = sanitizeHeaders(req.headers);
 
@@ -90,18 +92,40 @@ export const ingestWebhook = async (req, res, next) => {
       payload,
       rawBody,
       headers: sanitizedHeaders,
-      status,
-      destinationCount: activeDestinationCount,
+      status: initialStatus,
+      destinationCount: activeDestinations.length,
       receivedAt: new Date(),
     });
+
+    let finalStatus = initialStatus;
+    let deliveryCount = 0;
+
+    if (activeDestinations.length > 0) {
+      const deliveryOptions = {};
+      if (typeof req.app?.locals?.deliveryRequestFn === 'function') {
+        deliveryOptions.requestFn = req.app.locals.deliveryRequestFn;
+      }
+      if (typeof req.app?.locals?.deliveryLookup === 'function') {
+        deliveryOptions.lookup = req.app.locals.deliveryLookup;
+      }
+
+      const result = await deliverEventToDestinations(
+        event,
+        activeDestinations,
+        deliveryOptions
+      );
+      finalStatus = result.eventStatus;
+      deliveryCount = result.deliveries.length;
+    }
 
     return res.status(202).json({
       event: {
         id: event._id,
         sourceId: event.sourceId,
         eventType: event.eventType,
-        status: event.status,
-        destinationCount: event.destinationCount,
+        status: finalStatus,
+        destinationCount: activeDestinations.length,
+        deliveryCount,
         receivedAt: event.receivedAt,
       },
     });
