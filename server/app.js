@@ -6,12 +6,18 @@ import rateLimit from 'express-rate-limit';
 import authRoutes from './routes/auth.js';
 import sourceRoutes from './routes/sources.js';
 import destinationRoutes from './routes/destinations.js';
+import webhookRoutes from './routes/webhooks.js';
 import errorMiddleware from './middleware/error.js';
 
 const app = express();
 
 app.use(helmet());
 app.use(cors({ origin: process.env.CLIENT_URL || '*' }));
+
+// Mount raw-body webhook ingestion before express.json() so HMAC verification
+// runs against the exact wire bytes rather than re-serialized JSON.
+app.use('/api/webhooks', webhookRoutes);
+
 app.use(express.json());
 
 app.get('/api/health', (req, res) => {
