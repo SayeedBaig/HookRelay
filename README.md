@@ -224,14 +224,31 @@ See [docs/TESTING.md](docs/TESTING.md) for suite breakdowns and manual end-to-en
 
 ---
 
-## Screenshots
+## Application Screenshots
 
-- **Overview Dashboard**: KPI summary cards, Recharts event/delivery analytics, active sources, and recent webhook activity.
-- **Sources & Destinations**: Endpoint management with one-time signing secret reveal modals.
-- **Events & Event Detail**: Paginated filterable event log, tabbed JSON payload/headers viewer, and delivery attempt timeline with replay.
-- **Deliveries**: Paginated delivery history with HTTP status codes, attempt counts, response snippets, and individual replay.
+### 1. Overview Dashboard
+![Dashboard](screenshots/01-dashboard.png)
+*Overview dashboard displaying live pipeline status, KPI summary cards, event status distribution, and delivery success rate analytics.*
 
-*(Run the app locally at `http://localhost:5173` to capture live screenshots for your submission.)*
+### 2. Sources Management
+![Sources](screenshots/02-sources.png)
+*Webhook sources table showing incoming ingest endpoints, copyable URLs, active status badges, and secret rotation/management actions.*
+
+### 3. Destinations Management
+![Destinations](screenshots/03-destinations.png)
+*Destinations view with source filtering, target webhook URLs, status toggles, and outgoing secret management.*
+
+### 4. Events History
+![Events](screenshots/04-events.png)
+*Paginated incoming webhook events table with search, status, and source filters.*
+
+### 5. Event Details & Attempt History
+![Event Details](screenshots/05-event-details.png)
+*Event inspection page featuring the JSON payload and request headers viewer alongside per-destination delivery status and attempt history.*
+
+### 6. Deliveries Log
+![Deliveries](screenshots/06-deliveries.png)
+*Paginated delivery history showing target destinations, HTTP status codes, attempt counts, response snippets, and replay controls.*
 
 ---
 
