@@ -176,7 +176,7 @@ describe('Outgoing Webhook Delivery', () => {
     }
   });
 
-  it('records failed delivery on HTTP 500 and updates parent Event status to failed', async () => {
+  it('schedules retry on HTTP 500 failure and keeps parent Event status processing', async () => {
     const { server, port } = await startReceiverServer((req, res) => {
       res.writeHead(500, { 'Content-Type': 'text/plain' });
       res.end('Internal downstream error');
@@ -199,15 +199,17 @@ describe('Outgoing Webhook Delivery', () => {
         .send(rawBody);
 
       expect(ingestRes.status).toBe(202);
-      expect(ingestRes.body.event.status).toBe('failed');
+      expect(ingestRes.body.event.status).toBe('processing');
 
       const delivery = await Delivery.findOne({ eventId: ingestRes.body.event.id });
-      expect(delivery.status).toBe('failed');
+      expect(delivery.status).toBe('pending');
       expect(delivery.attemptCount).toBe(1);
+      expect(delivery.nextAttemptAt).toBeInstanceOf(Date);
+      expect(delivery.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
       expect(delivery.lastHttpStatus).toBe(500);
       expect(delivery.lastResponseSnippet).toBe('Internal downstream error');
       expect(delivery.lastError).toMatch(/500/);
-      expect(delivery.failedAt).toBeInstanceOf(Date);
+      expect(delivery.failedAt).toBeNull();
       expect(delivery.attempts).toHaveLength(1);
       expect(delivery.attempts[0].status).toBe('failed');
     } finally {
@@ -215,7 +217,7 @@ describe('Outgoing Webhook Delivery', () => {
     }
   });
 
-  it('marks parent Event partial_failure when one destination succeeds and another fails', async () => {
+  it('keeps parent Event processing when one destination succeeds and another schedules retry', async () => {
     const { server, port } = await startReceiverServer((req, res) => {
       if (req.url === '/ok') {
         res.writeHead(200);
@@ -252,18 +254,18 @@ describe('Outgoing Webhook Delivery', () => {
         .send(rawBody);
 
       expect(ingestRes.status).toBe(202);
-      expect(ingestRes.body.event.status).toBe('partial_failure');
+      expect(ingestRes.body.event.status).toBe('processing');
       expect(ingestRes.body.event.deliveryCount).toBe(2);
 
       const deliveries = await Delivery.find({ eventId: ingestRes.body.event.id });
       expect(deliveries).toHaveLength(2);
-      expect(deliveries.map((d) => d.status).sort()).toEqual(['failed', 'succeeded']);
+      expect(deliveries.map((d) => d.status).sort()).toEqual(['pending', 'succeeded']);
     } finally {
       await closeServer(server);
     }
   });
 
-  it('records timeout failures without hanging', async () => {
+  it('records timeout failures and schedules retry without hanging', async () => {
     const { server, port } = await startReceiverServer((req, res) => {
       setTimeout(() => {
         if (!res.writableEnded) {
@@ -290,10 +292,11 @@ describe('Outgoing Webhook Delivery', () => {
         .send(rawBody);
 
       expect(ingestRes.status).toBe(202);
-      expect(ingestRes.body.event.status).toBe('failed');
+      expect(ingestRes.body.event.status).toBe('processing');
 
       const delivery = await Delivery.findOne({ eventId: ingestRes.body.event.id });
-      expect(delivery.status).toBe('failed');
+      expect(delivery.status).toBe('pending');
+      expect(delivery.nextAttemptAt).toBeInstanceOf(Date);
       expect(delivery.lastHttpStatus).toBeNull();
       expect(delivery.lastError).toMatch(/timed out/i);
     } finally {
@@ -331,10 +334,11 @@ describe('Outgoing Webhook Delivery', () => {
         .send(rawBody);
 
       expect(ingestRes.status).toBe(202);
-      expect(ingestRes.body.event.status).toBe('failed');
+      expect(ingestRes.body.event.status).toBe('processing');
       expect(redirectedHit).toBe(false);
 
       const delivery = await Delivery.findOne({ eventId: ingestRes.body.event.id });
+      expect(delivery.status).toBe('pending');
       expect(delivery.lastHttpStatus).toBe(302);
       expect(delivery.lastError).toMatch(/redirect/i);
     } finally {
@@ -359,10 +363,10 @@ describe('Outgoing Webhook Delivery', () => {
       .send(rawBody);
 
     expect(ingestRes.status).toBe(202);
-    expect(ingestRes.body.event.status).toBe('failed');
+    expect(ingestRes.body.event.status).toBe('processing');
 
     const delivery = await Delivery.findOne({ eventId: ingestRes.body.event.id });
-    expect(delivery.status).toBe('failed');
+    expect(delivery.status).toBe('pending');
     expect(delivery.lastError).toMatch(/forbidden IP/i);
   });
 

@@ -2,6 +2,7 @@ import 'dotenv/config';
 
 import mongoose from 'mongoose';
 import app from './app.js';
+import { createDeliveryWorker } from './services/deliveryWorker.js';
 
 const PORT = process.env.PORT || 5000;
 const REQUIRED_ENV_VARS = ['MONGODB_URI', 'JWT_SECRET'];
@@ -24,8 +25,12 @@ async function main() {
   validateEnv();
   await connectDB();
 
+  const worker = createDeliveryWorker();
+
   const server = app.listen(PORT, () => {
     console.log(`Server listening on port ${PORT}`);
+    worker.start();
+    console.log(`Delivery worker started (${worker.workerId})`);
   });
 
   let shuttingDown = false;
@@ -33,6 +38,8 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`Received ${signal}, shutting down gracefully...`);
+
+    await worker.stop();
 
     server.close(async () => {
       try {

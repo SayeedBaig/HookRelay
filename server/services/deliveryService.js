@@ -1,9 +1,26 @@
-import Delivery from '../models/Delivery.js';
+import Delivery, { MAX_DELIVERY_ATTEMPTS } from '../models/Delivery.js';
 import Event from '../models/Event.js';
 import { signPayload } from '../utils/hmac.js';
 import { safeHttpRequest } from '../utils/ssrf.js';
 
 const MAX_SNIPPET_LENGTH = 1000;
+const DEFAULT_RETRY_BASE_DELAY_MS = 10_000;
+const DEFAULT_RETRY_MAX_DELAY_MS = 300_000;
+
+/**
+ * Compute exponential backoff delay after a failed automatic attempt.
+ * attemptNumber 1 -> baseDelay * 2^0, attemptNumber 2 -> baseDelay * 2^1, etc.
+ */
+export const computeBackoffDelayMs = (
+  attemptNumber,
+  baseDelayMs = Number(process.env.RETRY_BASE_DELAY_MS) || DEFAULT_RETRY_BASE_DELAY_MS,
+  maxDelayMs = Number(process.env.RETRY_MAX_DELAY_MS) || DEFAULT_RETRY_MAX_DELAY_MS
+) => {
+  const safeAttempt = Math.max(1, Number(attemptNumber) || 1);
+  const safeBase = Math.max(0, Number.isFinite(baseDelayMs) ? baseDelayMs : DEFAULT_RETRY_BASE_DELAY_MS);
+  const safeMax = Math.max(safeBase, Number.isFinite(maxDelayMs) ? maxDelayMs : DEFAULT_RETRY_MAX_DELAY_MS);
+  return Math.min(safeBase * Math.pow(2, safeAttempt - 1), safeMax);
+};
 
 /**
  * Derive and persist the parent Event status from all of its Delivery records.
@@ -62,6 +79,7 @@ export const createDeliveriesForEvent = async (event, destinations) => {
           destinationUrl: destination.url,
           status: 'pending',
           attemptCount: 0,
+          maxAttempts: MAX_DELIVERY_ATTEMPTS,
           nextAttemptAt: new Date(),
         },
       },
@@ -93,8 +111,8 @@ export const buildOutgoingHeaders = (event, delivery, destination) => {
 };
 
 /**
- * Execute a single initial delivery attempt against one destination,
- * persisting outcome, status, snippet, timing, and attempt history.
+ * Execute a single delivery attempt (initial, retry, or manual_replay) against
+ * one destination and persist the outcome, timing, and retry schedule.
  * Never logs signing secrets or response bodies.
  */
 export const executeDeliveryAttempt = async (
@@ -107,14 +125,28 @@ export const executeDeliveryAttempt = async (
   const timeoutMs =
     options.timeoutMs ?? (Number(process.env.DELIVERY_TIMEOUT_MS) || 5000);
   const kind = options.kind || 'initial';
+  const isManualReplay = kind === 'manual_replay';
+  const scheduleRetries =
+    options.scheduleRetries !== undefined ? options.scheduleRetries : !isManualReplay;
+  const alreadyClaimed = Boolean(options.alreadyClaimed);
 
-  const attemptNumber = delivery.attemptCount + 1;
+  const maxAttempts = delivery.maxAttempts || MAX_DELIVERY_ATTEMPTS;
+  const nextAutoAttemptCount = isManualReplay
+    ? delivery.attemptCount
+    : delivery.attemptCount + 1;
+  const attemptNumber = (delivery.attempts?.length || 0) + 1;
   const attemptedAt = new Date();
   const startMs = Date.now();
 
-  await Delivery.findByIdAndUpdate(delivery._id, {
-    $set: { status: 'processing', lastAttemptAt: attemptedAt },
-  });
+  if (!alreadyClaimed) {
+    await Delivery.findByIdAndUpdate(delivery._id, {
+      $set: { status: 'processing', lastAttemptAt: attemptedAt },
+    });
+  } else {
+    await Delivery.findByIdAndUpdate(delivery._id, {
+      $set: { lastAttemptAt: attemptedAt },
+    });
+  }
 
   let outcome;
   try {
@@ -162,16 +194,43 @@ export const executeDeliveryAttempt = async (
     errorMessage,
   };
 
+  let nextStatus;
+  let nextAttemptAt = null;
+  let succeededAt = delivery.succeededAt || null;
+  let failedAt = delivery.failedAt || null;
+
+  if (succeeded) {
+    nextStatus = 'succeeded';
+    nextAttemptAt = null;
+    succeededAt = completedAt;
+    failedAt = null;
+  } else if (scheduleRetries && !isManualReplay && nextAutoAttemptCount < maxAttempts) {
+    const delayMs = computeBackoffDelayMs(
+      nextAutoAttemptCount,
+      options.retryBaseDelayMs,
+      options.retryMaxDelayMs
+    );
+    nextStatus = 'pending';
+    nextAttemptAt = new Date(completedAt.getTime() + delayMs);
+    failedAt = null;
+  } else {
+    nextStatus = 'failed';
+    nextAttemptAt = null;
+    failedAt = completedAt;
+  }
+
   const updateFields = {
-    status: succeeded ? 'succeeded' : 'failed',
-    attemptCount: attemptNumber,
+    status: nextStatus,
+    attemptCount: nextAutoAttemptCount,
+    nextAttemptAt,
     lastHttpStatus: httpStatus,
     lastError: errorMessage,
     lastResponseSnippet: responseBodySnippet,
     lastAttemptAt: attemptedAt,
     lockedAt: null,
     lockedBy: null,
-    ...(succeeded ? { succeededAt: completedAt } : { failedAt: completedAt }),
+    succeededAt,
+    failedAt,
   };
 
   const updatedDelivery = await Delivery.findByIdAndUpdate(
@@ -187,8 +246,9 @@ export const executeDeliveryAttempt = async (
 };
 
 /**
- * Create delivery records for all active destinations, deliver the original
- * event payload to each destination, and update the parent Event status.
+ * Create delivery records for all active destinations, execute the initial
+ * delivery attempt (persisting retry schedules for failures), and update the
+ * parent Event status.
  */
 export const deliverEventToDestinations = async (
   event,

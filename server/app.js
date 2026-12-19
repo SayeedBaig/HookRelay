@@ -6,6 +6,8 @@ import rateLimit from 'express-rate-limit';
 import authRoutes from './routes/auth.js';
 import sourceRoutes from './routes/sources.js';
 import destinationRoutes from './routes/destinations.js';
+import eventRoutes from './routes/events.js';
+import deliveryRoutes from './routes/deliveries.js';
 import webhookRoutes from './routes/webhooks.js';
 import errorMiddleware from './middleware/error.js';
 
@@ -35,6 +37,8 @@ app.use('/api/auth', authLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/sources', sourceRoutes);
 app.use('/api/destinations', destinationRoutes);
+app.use('/api/events', eventRoutes);
+app.use('/api/deliveries', deliveryRoutes);
 
 app.use(errorMiddleware);
 
